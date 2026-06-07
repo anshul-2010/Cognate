@@ -1,0 +1,60 @@
+# Snakefile — Pipeline orchestration for full reproducibility
+# Run with: snakemake --cores 8
+
+configfile: "config.yaml"
+
+rule all:
+    input:
+        "results/ablation_table.csv",
+        "results/distance_stratified.csv",
+        "results/ablation_table.tex"
+
+rule download_pfam:
+    output: "data/pfam_sequences.parquet", "data/sequences.fasta"
+    shell: "python pfam_parser.py"
+
+rule build_splits:
+    input:  "data/pfam_sequences.parquet"
+    output: expand("data/splits/{split}.parquet", split=["train", "test", "queries"])
+    shell:  "python split_builder.py"
+
+rule build_qrels:
+    input:  "data/splits/queries.parquet", "data/splits/test.parquet"
+    output: "data/qrels.txt"
+    shell:  "python qrels_builder.py"
+
+rule build_sparse_index:
+    input:  "data/splits/train.parquet"
+    output: "models/bio_bm25.pkl"
+    shell:  "python bio_bm25.py"
+
+rule build_dense_index:
+    input:  "data/splits/train.parquet"
+    output: directory("models/dense_index")
+    resources: gpu=1
+    shell:  "python dense_retriever.py"
+
+rule compute_pident:
+    input:  "data/sequences.fasta"
+    output: "data/pident.tsv"
+    threads: 16
+    shell:
+        """
+        mmseqs createdb {input} tmp/seqdb
+        mmseqs search tmp/seqdb tmp/seqdb tmp/res tmp/ --min-seq-id 0.0 -e 1e-3
+        mmseqs convertalis tmp/seqdb tmp/seqdb tmp/res {output} \
+               --format-output query,target,pident
+        """
+
+rule run_experiments:
+    input:
+        "data/splits/queries.parquet",
+        "data/splits/test.parquet",
+        "data/qrels.txt",
+        "models/bio_bm25.pkl",
+        directory("models/dense_index")
+    output:
+        "results/ablation_table.csv",
+        "results/distance_stratified.csv",
+        "results/ablation_table.tex"
+    shell: "python train.py"

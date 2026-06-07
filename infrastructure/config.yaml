@@ -1,0 +1,58 @@
+# config.yaml — Central Hydra configuration for all experiments
+
+data:
+  pfam_fasta: data/sequences.fasta
+  parquet: data/pfam_sequences.parquet
+  splits_dir: data/splits/
+  qrels: data/qrels.txt
+  n_queries: 1000
+
+sparse:
+  k_sizes: [3, 4, 5]
+  k1: 1.5
+  b: 0.75
+  motif_boost: 3.0
+  domain_boost: 5.0
+  top_k: 500
+
+dense:
+  model: esm2_t33_650M_UR50D   # or esm2_t36_3B_UR50D / prot_t5_xl_uniref50
+  layer: -1                     # -1 = last layer
+  index_type: IVFFlat           # Flat | IVFFlat | IVFPQ
+  nlist: 1024
+  batch_size: 32
+  top_k: 500
+
+fusion:
+  method: rrf                   # rrf | linear
+  alpha: 0.5                    # used only for linear
+  rrf_k: 60
+
+multivec:
+  min_linker_len: 20
+  n_candidates: 200
+  top_k: 100
+
+reranker:
+  n_estimators: 200
+  max_depth: 4
+  top_k_rerank: 100
+  min_mem_len: 5
+
+eval:
+  metrics:
+    - map
+    - recip_rank
+    - ndcg_cut_10
+    - ndcg_cut_100
+    - recall_100
+    - recall_1000
+  distance_bins:
+    close:  [40, 100]
+    medium: [20, 40]
+    remote: [0,  20]
+
+wandb:
+  project: protein-hybrid-retrieval
+  entity:  your-wandb-username   # replace
+  tags: [spire, pfam, hybrid-retrieval]
