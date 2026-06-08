@@ -303,23 +303,6 @@ This paper addresses six research questions:
 
 ---
 
-## Citation
-
-If you use this code or build on this work, please cite:
-
-```bibtex
-@inproceedings{yourname2025hybrid,
-  title     = {Evolution-Aware Hybrid Protein Retrieval: Integrating Sparse Biological
-               Signals, Protein Foundation Model Embeddings, and Evolutionary Evidence},
-  author    = {Your Name},
-  booktitle = {Proceedings of the 30th International Symposium on String Processing
-               and Information Retrieval (SPIRE)},
-  year      = {2025}
-}
-```
-
----
-
 ## Acknowledgements
 
 This work builds on the protein language model research from Meta AI (ESM-2) and the Rostlab (ProtT5), the Pfam database maintained by the European Bioinformatics Institute, and the IR evaluation infrastructure of the TREC community. The hybrid retrieval design is directly inspired by the progression from BM25 to dense retrieval to ColBERT in the NLP retrieval literature.
