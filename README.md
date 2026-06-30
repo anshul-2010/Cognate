@@ -1,4 +1,4 @@
-# Evolution-Aware Hybrid Protein Retrieval
+# ProteinRAG: Evolution-Aware Retrieval
 
 **Integrating Sparse Biological Signals, Protein Foundation Model Embeddings, and Evolutionary Evidence for Homolog Search**
 ---
