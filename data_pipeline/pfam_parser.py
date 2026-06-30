@@ -3,58 +3,95 @@ import os, gzip, requests
 from Bio import SeqIO
 import pandas as pd
 from tqdm import tqdm
+import pyarrow as pa
+import pyarrow.parquet as pq
 
-PFAM_URL = "https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.fasta.gz"
-CLANS_URL = "https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.clans.tsv.gz"
+FASTA_GZ = "C:/Users/Dell/Desktop/Studies/Active_Research/Evolution-Aware-Hybrid-Protein-Retrieval/data/raw/Pfam-A.fasta.gz"
+OUT_PARQUET = "C:/Users/Dell/Desktop/Studies/Active_Research/Evolution-Aware-Hybrid-Protein-Retrieval/data/pfam_sequences.parquet"
+OUT_FASTA = "C:/Users/Dell/Desktop/Studies/Active_Research/Evolution-Aware-Hybrid-Protein-Retrieval/data/sequences.fasta"
+CHUNK_SIZE = 50_000   # write to parquet every N records
 
-def download_pfam(out_dir: str = "data/raw") -> dict:
-    os.makedirs(out_dir, exist_ok=True)
-    paths = {}
-    for name, url in [("fasta", PFAM_URL), ("clans", CLANS_URL)]:
-        dst = os.path.join(out_dir, os.path.basename(url))
-        if not os.path.exists(dst):
-            print(f"Downloading {name}...")
-            r = requests.get(url, stream=True)
-            with open(dst, "wb") as f:
-                for chunk in tqdm(r.iter_content(1 << 20)):
-                    f.write(chunk)
-        paths[name] = dst
-    return paths
+# === FILTER OPTIONS ===
+# Option 1: Take first N sequences (e.g., 100k for ~1GB)
+MAX_SEQUENCES = 250000  # Change this to control size (e.g., 50000, 200000)
 
-def parse_pfam_fasta(fasta_gz: str) -> pd.DataFrame:
-    """
-    Parse Pfam-A FASTA. Header format:
-    >{acc}/{start}-{end}  {family_id} ; {family_name} ; {clan_id} ; {clan_name}
-    """
-    records = []
-    with gzip.open(fasta_gz, "rt") as f:
-        for rec in SeqIO.parse(f, "fasta"):
-            parts = rec.description.split(";")
-            acc_range = rec.id  # e.g. P12345/10-200
-            acc = acc_range.split("/")[0]
-            family_id   = parts[0].strip().split()[-1] if len(parts) > 0 else ""
-            family_name = parts[1].strip() if len(parts) > 1 else ""
-            clan_id     = parts[2].strip() if len(parts) > 2 else ""
-            clan_name   = parts[3].strip() if len(parts) > 3 else ""
-            seq = str(rec.seq).replace("-", "")  # remove alignment gaps
-            records.append({
+# Option 2: Filter to specific family IDs only
+# TARGET_FAMILIES = ["PF00001", "PF00002", "PF02171"]  # Add your families
+# Option 3: Filter by sequence length (e.g., 50-300 amino acids)
+MIN_SEQ_LEN = 50
+MAX_SEQ_LEN = 300
+
+def parse_header(description):
+    parts = description.split(";")
+    family_id   = parts[0].strip().split()[-1] if len(parts) > 0 else ""
+    family_name = parts[1].strip()             if len(parts) > 1 else ""
+    clan_id     = parts[2].strip()             if len(parts) > 2 else ""
+    clan_name   = parts[3].strip()             if len(parts) > 3 else ""
+    return family_id, family_name, clan_id, clan_name
+
+
+def stream_parse(fasta_gz, out_parquet, out_fasta, chunk_size=CHUNK_SIZE):
+    os.makedirs(os.path.dirname(out_parquet), exist_ok=True)
+    writer = None
+    schema = None
+    chunk = []
+    total = 0
+    parsed = 0
+
+    with gzip.open(fasta_gz, "rt", encoding="utf-8") as f_in, open(out_fasta, "w", encoding="utf-8") as f_fa:
+        for rec in tqdm(SeqIO.parse(f_in, "fasta"), desc="Parsing", unit=" seqs"):
+            parsed += 1
+            acc = rec.id.split("/")[0]
+            seq = str(rec.seq).replace("-", "")
+            fam_id, fam_name, clan_id, clan_name = parse_header(rec.description)
+            
+            # Apply length filter
+            seq_len = len(seq)
+            if seq_len < MIN_SEQ_LEN or seq_len > MAX_SEQ_LEN:
+                continue
+
+            # write fasta in same pass
+            f_fa.write(f">{acc}|{fam_id}|{clan_id}\n{seq}\n")
+
+            chunk.append({
                 "acc": acc, "seq": seq,
-                "family_id": family_id, "family_name": family_name,
+                "family_id": fam_id, "family_name": fam_name,
                 "clan_id": clan_id, "clan_name": clan_name,
                 "seq_len": len(seq)
             })
-    return pd.DataFrame(records)
+            
+            # Stop if max sequences reached
+            if MAX_SEQUENCES and total >= MAX_SEQUENCES:
+                print(f"Reached MAX_SEQUENCES limit ({MAX_SEQUENCES})")
+                break
 
-def save_fasta(df: pd.DataFrame, path: str):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        for _, row in df.iterrows():
-            f.write(f">{row['acc']}|{row['family_id']}|{row['clan_id']}\n{row['seq']}\n")
+            if len(chunk) >= chunk_size:
+                table = pa.Table.from_pydict(
+                    {k: [r[k] for r in chunk] for k in chunk[0]})
+                if writer is None:
+                    schema = table.schema
+                    writer = pq.ParquetWriter(out_parquet, schema,
+                                              compression="snappy")
+                writer.write_table(table)
+                total += len(chunk)
+                chunk = []
+
+        # flush remaining
+        if chunk:
+            table = pa.Table.from_pydict(
+                {k: [r[k] for r in chunk] for k in chunk[0]})
+            if writer is None:
+                writer = pq.ParquetWriter(out_parquet, table.schema,
+                                          compression="snappy")
+            writer.write_table(table)
+            total += len(chunk)
+
+    if writer:
+        writer.close()
+    print(f"Done. {total:,} sequences written to {out_parquet}")
+    print(f"Parsed {parsed:,} sequences, kept {total:,} sequences")
+    print(f"Written to {out_parquet}")
 
 if __name__ == "__main__":
-    paths = download_pfam()
-    df = parse_pfam_fasta(paths["fasta"])
-    print(f"Loaded {len(df):,} sequences across {df['family_id'].nunique():,} families")
-    df.to_parquet("data/pfam_sequences.parquet", index=False)
-    save_fasta(df, "data/sequences.fasta")
+    stream_parse(FASTA_GZ, OUT_PARQUET, OUT_FASTA)
     print("Saved sequences.fasta and pfam_sequences.parquet")

@@ -40,12 +40,10 @@ def build_family_split(df: pd.DataFrame, test_frac: float = 0.2,
     return train_df, test_df
 
 def sample_query_set(test_df: pd.DataFrame, n_queries: int = 1000,
-                       seed: int = 42) -> pd.DataFrame:
-    """Sample one representative query per family from the test set."""
+                     seed: int = 42) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
-    queries = (test_df.groupby("family_id")
-                      .apply(lambda g: g.sample(1, random_state=seed))
-                      .reset_index(drop=True))
+    queries = test_df.groupby("family_id").apply(lambda g: g.sample(1, random_state=seed))
+    queries = queries.reset_index()
     if len(queries) > n_queries:
         queries = queries.sample(n_queries, random_state=seed).reset_index(drop=True)
     return queries
@@ -54,6 +52,7 @@ if __name__ == "__main__":
     df = pd.read_parquet("data/pfam_sequences.parquet")
     train_df, test_df = build_family_split(df)
     queries = sample_query_set(test_df)
+    print(queries.columns.tolist())
     os.makedirs("data/splits", exist_ok=True)
     train_df.to_parquet("data/splits/train.parquet")
     test_df.to_parquet("data/splits/test.parquet")
