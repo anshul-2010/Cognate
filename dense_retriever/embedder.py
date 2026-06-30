@@ -4,12 +4,12 @@ import torch, numpy as np
 from typing import List, Literal
 from tqdm import tqdm
 
-ModelName = Literal["esm2_t33_650M_UR50D", "esm2_t36_3B_UR50D", "prot_t5_xl_uniref50"]
+ModelName = Literal["esm2_t6_8M_UR50D", "esm2_t36_3B_UR50D", "prot_t5_xl_uniref50"]
 
 MAX_SEQ_LEN = 1022  # ESM-2 token limit (excluding BOS/EOS)
 
 class ProteinEmbedder:
-    def __init__(self, model_name: ModelName = "esm2_t33_650M_UR50D",
+    def __init__(self, model_name: ModelName = "esm2_t6_8M_UR50D",
                  device: str = "cuda" if torch.cuda.is_available() else "cpu",
                  layer: int = -1):
         self.model_name = model_name
@@ -59,7 +59,7 @@ class ProteinEmbedder:
 
     def embed(self, seqs: List[str], batch_size: int = 32) -> np.ndarray:
         all_embs = []
-        for i in tqdm(range(0, len(seqs), batch_size), desc="Embedding"):
+        for i in range(0, len(seqs), batch_size):
             batch = seqs[i:i+batch_size]
             all_embs.append(self._embed_fn(batch))
         return np.concatenate(all_embs, axis=0).astype(np.float32)
